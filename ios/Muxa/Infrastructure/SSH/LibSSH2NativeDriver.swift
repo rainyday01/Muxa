@@ -88,6 +88,9 @@ final class LibSSH2NativeDriver: LibSSH2SessionDriving, @unchecked Sendable {
             }
             try authenticate(session: newSession, username: request.username)
             libssh2_session_set_blocking(newSession, 0)
+            // keepalive@openssh.com with want-reply, sent from the PTY read loop.
+            // Idle links otherwise die silently behind NAT, as on Android before 0.3.20.
+            libssh2_keepalive_config(newSession, 1, Self.keepaliveIntervalSeconds)
         } catch {
             close()
             throw error
@@ -299,11 +302,11 @@ extension LibSSH2NativeDriver {
         }
     }
 
-    private func openSessionChannel() throws -> OpaquePointer {
+    func openSessionChannel(timeoutMilliseconds: UInt? = nil) throws -> OpaquePointer {
         guard let session else {
             throw LibSSH2DriverError.operation(name: "open-channel", code: Int32(LIBSSH2_ERROR_BAD_USE))
         }
-        let deadline = makeDeadline()
+        let deadline = makeDeadline(timeoutMilliseconds: timeoutMilliseconds)
         while true {
             if let channel = libssh2_channel_open_ex(
                 session,
@@ -432,7 +435,7 @@ extension LibSSH2NativeDriver {
         }
     }
 
-    private func closeChannel(_ channel: OpaquePointer) {
+    func closeChannel(_ channel: OpaquePointer) {
         try? perform(operation: "channel-close", timeoutMilliseconds: 500) {
             libssh2_channel_close(channel)
         }

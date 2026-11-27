@@ -47,6 +47,7 @@ struct SnippetsView: View {
     @State private var store: SnippetStore
     @State private var draft = Snippet(name: "", body: "")
     @State private var isEditing = false
+    @State private var pendingDelete: Snippet?
 
     init(repository: any SnippetRepository) {
         _store = State(initialValue: SnippetStore(repository: repository))
@@ -78,8 +79,9 @@ struct SnippetsView: View {
                     .accessibilityIdentifier("snippets.row.\(snippet.id)")
                 }
                 .onDelete { offsets in
-                    for index in offsets where index < store.snippets.count {
-                        Task { await store.delete(id: store.snippets[index].id) }
+                    // Ask first, as Android does.
+                    if let index = offsets.first, index < store.snippets.count {
+                        pendingDelete = store.snippets[index]
                     }
                 }
             }
@@ -102,6 +104,25 @@ struct SnippetsView: View {
                 isEditing = false
                 Task { await store.save(snippet) }
             }
+        }
+        .confirmationDialog(
+            "Delete \(pendingDelete?.name ?? "snippet")?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: {
+                    if !$0 {
+                        pendingDelete = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                guard let snippet = pendingDelete else { return }
+                pendingDelete = nil
+                Task { await store.delete(id: snippet.id) }
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
         }
         .alert("Snippets", isPresented: Binding(
             get: { store.errorMessage != nil },

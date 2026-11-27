@@ -61,14 +61,53 @@ final class TmuxCommandBuilderTests: XCTestCase {
             sessionName: "claude"
         )
 
-        XCTAssertEqual(
-            builder.capturePane(target: target, lineLimit: 200),
-            "'tmux' '-S' '/tmp/tmux/default' 'capture-pane' '-p' '-J' '-t' 'claude'"
-        )
+        let capture = builder.capturePane(target: target, lineLimit: 200)
+        XCTAssertTrue(capture.contains("_sock='/tmp/tmux/default'"))
+        XCTAssertTrue(capture.contains("tmux -S \"$_sock\" 'capture-pane' '-p' '-J' '-t' 'claude'"))
         XCTAssertEqual(
             builder.attach(target: target),
             "'tmux' '-S' '/tmp/tmux/default' 'attach-session' '-t' 'claude'"
         )
+    }
+
+    func testSessionCommandsFallBackToDiscoveryWhenTheRememberedSocketIsGone() {
+        let builder = TmuxCommandBuilder()
+        let target = TmuxAttachTarget(hostID: "host", socketPath: "/tmp/tmux-501/old", sessionName: "work")
+
+        for command in [
+            builder.capturePane(target: target),
+            builder.paneScrollMetadata(target: target),
+            builder.listWindows(target: target),
+            builder.killSession(target: target),
+            builder.renameSession(target: target, name: "next"),
+            builder.cancelCopyMode(target: target),
+            builder.pageHistory(target: target, scrollUp: true, lines: 10)
+        ] {
+            XCTAssertTrue(command.contains("has-session -t '=work'"), command)
+            XCTAssertTrue(command.contains("_sock=$(_mtmux_find_session 'work')"), command)
+            XCTAssertTrue(command.contains("emulate sh"), command)
+        }
+
+        let unknown = builder.capturePane(target: TmuxAttachTarget(hostID: "h", socketPath: nil, sessionName: "w"))
+        XCTAssertTrue(unknown.contains("_sock=$(_mtmux_find_session 'w')"))
+        XCTAssertTrue(unknown.contains("else\n  tmux 'capture-pane'"))
+    }
+
+    func testAttachOrCreateSearchesEveryServerBeforeCreating() {
+        let command = TmuxCommandBuilder().attachOrCreate(
+            target: TmuxAttachTarget(hostID: "h", socketPath: "/tmp/tmux-501/default", sessionName: "a'b")
+        )
+        let known = command.range(of: "exec tmux -S '/tmp/tmux-501/default' attach-session -t 'a'\\''b'")
+        let found = command.range(of: "exec tmux -S \"$_sock\" attach-session -t 'a'\\''b'")
+        let created = command.range(of: "exec tmux new-session -A -s 'a'\\''b'")
+        XCTAssertNotNil(known)
+        XCTAssertNotNil(found)
+        XCTAssertNotNil(created)
+        if let known, let found, let created {
+            XCTAssertLessThan(known.lowerBound, found.lowerBound)
+            XCTAssertLessThan(found.lowerBound, created.lowerBound)
+        }
+        XCTAssertTrue(command.contains("unset TMPDIR"))
     }
 
     func testBuildsSafeInlinePanePagingCommands() {
@@ -79,14 +118,13 @@ final class TmuxCommandBuilderTests: XCTestCase {
             sessionName: "grok; echo unsafe"
         )
 
-        XCTAssertEqual(
-            builder.paneScrollMetadata(target: target),
-            "'tmux' '-S' '/tmp/tmux/default' 'display-message' '-p' '-t' " +
-                "'grok; echo unsafe' '#{alternate_on} #{history_size} #{pane_height}'"
+        XCTAssertTrue(
+            builder.paneScrollMetadata(target: target).contains(
+                "'display-message' '-p' '-t' 'grok; echo unsafe' '#{alternate_on} #{history_size} #{pane_height}'"
+            )
         )
-        XCTAssertEqual(
-            builder.cancelCopyMode(target: target),
-            "'tmux' '-S' '/tmp/tmux/default' 'send-keys' '-t' 'grok; echo unsafe' '-X' 'cancel'"
+        XCTAssertTrue(
+            builder.cancelCopyMode(target: target).contains("'send-keys' '-t' 'grok; echo unsafe' '-X' 'cancel'")
         )
         XCTAssertTrue(builder.pageHistory(target: target, scrollUp: true, lines: 18).contains("'scroll-up'"))
         XCTAssertTrue(builder.pageHistory(target: target, scrollUp: false, lines: 18).contains("'scroll-down'"))

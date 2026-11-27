@@ -75,6 +75,11 @@ actor SSHRemoteEnvironmentProbe: RemoteEnvironmentProbing {
             guard pieces.count == 2 else { continue }
             values[pieces[0]] = pieces[1].trimmingCharacters(in: .whitespacesAndNewlines)
         }
+        // The script always prints muxa_os. Without it the output is not the
+        // probe's (dead link, shell error), and says nothing about tmux.
+        guard values["muxa_os"] != nil else {
+            throw SSHControlPlaneError.rejected("Remote probe returned no result.")
+        }
         return RemoteEnvironmentSnapshot(
             operatingSystem: operatingSystem(values["muxa_os"]),
             packageManager: packageManager(values["muxa_pm"]),

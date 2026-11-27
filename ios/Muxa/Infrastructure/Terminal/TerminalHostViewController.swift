@@ -51,6 +51,30 @@ final class TerminalHostViewController: UIViewController {
         sessionController.terminalView
     }
 
+    /// Clips and, for inline panes, pans the terminal instead of resizing it.
+    private(set) lazy var panClip: TerminalPanClipView = {
+        let clip = TerminalPanClipView(terminalView: sessionController.terminalView)
+        clip.accessibilityIdentifier = "terminal.clip"
+        clip.cursorRow = { [weak self] in
+            guard let self else { return nil }
+            let terminal = sessionController.terminalView.getTerminal()
+            let scale = max(1, sessionController.terminalView.traitCollection.displayScale)
+            let cell = CGFloat(sessionController.viewportMetrics.cellPixelHeight) / scale
+            return TerminalCursorRow(row: terminal.getCursorLocation().y, rows: terminal.rows, cellHeight: cell)
+        }
+        return clip
+    }()
+
+    /// Whether the attached tmux pane is inline (not on its own alternate screen).
+    var isInlinePane: () -> Bool = { false } {
+        didSet {
+            panClip.shouldPan = isInlinePane
+            if isViewLoaded {
+                panClip.hintChanged()
+            }
+        }
+    }
+
     init(
         sessionController: TerminalSessionController,
         focusOnAppear: Bool = false,
@@ -99,6 +123,7 @@ final class TerminalHostViewController: UIViewController {
         loadViewIfNeeded()
         view.setNeedsLayout()
         view.layoutIfNeeded()
+        panClip.layoutIfNeeded()
         refreshGeometry()
     }
 
@@ -123,17 +148,20 @@ final class TerminalHostViewController: UIViewController {
         guard !hasInstalledTerminalView else { return }
         hasInstalledTerminalView = true
 
-        terminalView.translatesAutoresizingMaskIntoConstraints = false
         applyTerminalAccessibilityIdentifier()
         let shortcutBar = sessionController.shortcutBar!
         shortcutBar.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(terminalView)
+        let clip = panClip
+        clip.translatesAutoresizingMaskIntoConstraints = false
+        clip.shouldPan = isInlinePane
+        sessionController.onOutput = { [weak clip] in clip?.noteOutput() }
+        view.addSubview(clip)
         view.addSubview(shortcutBar)
         shortcutBar.onPreferredHeightChange = { [weak self] height in
-            guard let self, let barHeightConstraint = self.barHeightConstraint else { return }
+            guard let self, let barHeightConstraint else { return }
             guard abs(barHeightConstraint.constant - height) > 0.5 else { return }
             barHeightConstraint.constant = height
-            self.view.setNeedsLayout()
+            view.setNeedsLayout()
         }
         let bottomConstraint = shortcutBar.bottomAnchor.constraint(equalTo: view.bottomAnchor)
         let keyboardBottomConstraint = shortcutBar.bottomAnchor.constraint(
@@ -144,10 +172,10 @@ final class TerminalHostViewController: UIViewController {
         // The key bar stays under the terminal whether or not the software
         // keyboard is up. Horizontal safe area keeps glyphs off Duo insets.
         NSLayoutConstraint.activate([
-            terminalView.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
-            terminalView.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
-            terminalView.topAnchor.constraint(equalTo: view.topAnchor),
-            terminalView.bottomAnchor.constraint(equalTo: shortcutBar.topAnchor),
+            clip.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
+            clip.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
+            clip.topAnchor.constraint(equalTo: view.topAnchor),
+            clip.bottomAnchor.constraint(equalTo: shortcutBar.topAnchor),
             shortcutBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor),
             shortcutBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor),
             bottomConstraint,
@@ -192,7 +220,7 @@ final class TerminalHostViewController: UIViewController {
         )
     }
 
-    @objc private func softwareKeyboardDidSettle(_ notification: Notification) {
+    @objc private func softwareKeyboardDidSettle(_: Notification) {
         view.layoutIfNeeded()
         sessionController.refreshGeometry()
         let nextGeometry = sessionController.geometry

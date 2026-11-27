@@ -36,6 +36,42 @@ final class SessionListStoreTests: XCTestCase {
         XCTAssertEqual(recent?.session.name, "latest")
     }
 
+    func testAutoRefreshListsLiveAfterStartAndIsDebounced() async throws {
+        let database = try MuxaDatabase(inMemory: true)
+        let hosts = GRDBHostRepository(database: database)
+        try await hosts.save(Host(id: "host-a", alias: "Alpha", hostname: "a.invalid", username: "dev"))
+        let controller = SessionListStoreTmuxFixture()
+        let cache = TmuxSessionCache(
+            controller: controller,
+            snapshotRepository: GRDBSessionSnapshotRepository(database: database),
+            cachedSessionRepository: GRDBCachedSessionRepository(database: database)
+        )
+        let store = SessionListStore(
+            hostRepository: hosts,
+            cache: cache,
+            controller: controller,
+            attachmentCoordinator: TmuxSessionAttachmentCoordinator(controller: controller)
+        )
+
+        await store.refreshIfStale()
+        XCTAssertTrue(store.items.isEmpty, "Nothing lists before the cache has been painted")
+
+        _ = await store.start()
+        XCTAssertTrue(store.items.isEmpty)
+        await store.refreshIfStale()
+        XCTAssertEqual(store.items.map(\.session.name), ["oldest"])
+        XCTAssertFalse(store.isQuietlyRefreshing)
+
+        let listed = await controller.listCount
+        await store.refreshIfStale()
+        let afterDebounce = await controller.listCount
+        XCTAssertEqual(listed, afterDebounce, "A second refresh within 5 s is skipped")
+
+        await store.refreshIfStale(now: Date().addingTimeInterval(SessionListStore.autoRefreshInterval + 1))
+        let later = await controller.listCount
+        XCTAssertEqual(later, listed + 1)
+    }
+
     func testRefreshSamplesHostResourcesOntoHostRecords() async throws {
         let database = try MuxaDatabase(inMemory: true)
         let hosts = GRDBHostRepository(database: database)
@@ -313,7 +349,10 @@ private actor SessionListStoreTmuxFixture: TmuxControlling {
         []
     }
 
+    private(set) var listCount = 0
+
     func listSessions(hostID: String, socketPath: String?) async throws -> [TmuxSession] {
+        listCount += 1
         if failingHostIDs.contains(hostID) {
             throw SessionListStoreError.hostNotFound
         }

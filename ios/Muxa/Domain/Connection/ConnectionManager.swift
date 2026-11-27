@@ -103,13 +103,25 @@ actor ConnectionManager {
     }
 
     func execute(_ request: SSHCommandRequest, on host: Host) async throws -> SSHCommandOutput {
+        let reused = entries[host.id].map { $0.handle != nil && !Self.loginChanged(from: $0.host, to: host) } ?? false
         let handle = try await connect(to: host)
         do {
             return try await controlPlane.execute(request, using: handle)
         } catch {
             await controlPlane.disconnect(handle)
             entries[host.id]?.handle = nil
-            throw error
+            // A cached link can die silently (app in the background, NAT
+            // timeout). Try once on a fresh link before reporting a failure,
+            // so a stale link does not blank the session list.
+            guard reused, !(error is CancellationError), !Task.isCancelled else { throw error }
+            let fresh = try await connect(to: host)
+            do {
+                return try await controlPlane.execute(request, using: fresh)
+            } catch {
+                await controlPlane.disconnect(fresh)
+                entries[host.id]?.handle = nil
+                throw error
+            }
         }
     }
 

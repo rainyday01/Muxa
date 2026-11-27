@@ -43,6 +43,12 @@ protocol LibSSH2SessionDriving: Sendable {
     func readPTY(maxBytes: Int) throws -> Data?
     func writePTY(_ data: Data) throws
     func close()
+    /// Round trip on the link (opens and closes a channel).
+    func probe(timeoutMilliseconds: UInt) throws
+}
+
+extension LibSSH2SessionDriving {
+    func probe(timeoutMilliseconds _: UInt) throws {}
 }
 
 actor LibSSH2SessionAdapter {
@@ -109,6 +115,13 @@ actor LibSSH2SessionAdapter {
             throw SSHAdapterError.invalidState(expected: "ptyOpen", actual: state)
         }
         try driver.writePTY(data)
+    }
+
+    func probe(timeoutMilliseconds: UInt) throws {
+        guard state == .ready || state == .ptyOpen else {
+            throw SSHAdapterError.invalidState(expected: "ready or ptyOpen", actual: state)
+        }
+        try driver.probe(timeoutMilliseconds: timeoutMilliseconds)
     }
 
     func close() {

@@ -127,6 +127,17 @@ actor LiveSSHControlPlane: SSHControlPlane, SSHInteractiveControlling {
         }
     }
 
+    func probePTY(using handle: SSHInteractiveSessionHandle, timeout: Duration) async -> Bool {
+        guard let connection = interactiveConnections[handle.id] else { return false }
+        let milliseconds = UInt(max(1, timeout.components.seconds * 1000))
+        do {
+            try await connection.adapter.probe(timeoutMilliseconds: milliseconds)
+            return true
+        } catch {
+            return false
+        }
+    }
+
     func closePTY(using handle: SSHInteractiveSessionHandle) async {
         guard let connection = interactiveConnections.removeValue(forKey: handle.id) else { return }
         await connection.adapter.close()

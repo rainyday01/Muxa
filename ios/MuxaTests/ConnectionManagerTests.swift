@@ -135,6 +135,37 @@ final class ConnectionManagerTests: XCTestCase {
         XCTAssertEqual(counts.connects, 2)
         XCTAssertEqual(counts.disconnects, 1)
     }
+
+    func testStaleCachedLinkRetriesOnceOnAFreshConnection() async throws {
+        let controlPlane = ConnectionManagerControlPlaneFixture()
+        let manager = ConnectionManager(controlPlane: controlPlane)
+        let host = Host(id: "host", alias: "VPS", hostname: "vps.invalid", username: "root")
+
+        _ = try await manager.connect(to: host)
+        await controlPlane.failNextExecutes(1)
+        let output = try await manager.execute(SSHCommandRequest(command: "true"), on: host)
+
+        XCTAssertEqual(output.exitStatus, 0)
+        let counts = await controlPlane.counts()
+        XCTAssertEqual(counts.connects, 2)
+        XCTAssertEqual(counts.disconnects, 1)
+    }
+
+    func testFreshLinkFailureIsNotRetried() async {
+        let controlPlane = ConnectionManagerControlPlaneFixture()
+        let manager = ConnectionManager(controlPlane: controlPlane)
+        let host = Host(id: "host", alias: "VPS", hostname: "vps.invalid", username: "root")
+
+        await controlPlane.failNextExecutes(1)
+        do {
+            _ = try await manager.execute(SSHCommandRequest(command: "true"), on: host)
+            XCTFail("Expected the first execute to fail")
+        } catch {
+            XCTAssertEqual(error as? SSHControlPlaneError, .timedOut)
+        }
+        let counts = await controlPlane.counts()
+        XCTAssertEqual(counts.connects, 1)
+    }
 }
 
 private actor ConnectionManagerControlPlaneFixture: SSHControlPlane {
@@ -154,8 +185,18 @@ private actor ConnectionManagerControlPlaneFixture: SSHControlPlane {
         return SSHConnectionHandle(id: UUID(), hostID: host.id)
     }
 
+    private var executeFailures = 0
+
+    func failNextExecutes(_ count: Int) {
+        executeFailures = count
+    }
+
     func execute(_: SSHCommandRequest, using _: SSHConnectionHandle) throws -> SSHCommandOutput {
-        SSHCommandOutput(stdout: Data(), stderr: Data(), exitStatus: 0)
+        if executeFailures > 0 {
+            executeFailures -= 1
+            throw SSHControlPlaneError.timedOut
+        }
+        return SSHCommandOutput(stdout: Data(), stderr: Data(), exitStatus: 0)
     }
 
     func isHealthy(_: SSHConnectionHandle) -> Bool {

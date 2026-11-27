@@ -4,6 +4,7 @@ import UIKit
 /// Material-style session dashboard matching the Android card hierarchy on iOS.
 struct SessionsView: View {
     @Environment(\.muxaTheme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
     @State private var store: SessionListStore
     @State private var isShowingNewSession = false
     @State private var selectedItem: TmuxSessionCacheItem?
@@ -101,7 +102,7 @@ struct SessionsView: View {
                 await store.refresh()
             }
 
-            if store.isLoading {
+            if store.isLoading, !store.isQuietlyRefreshing || store.sortedItems.isEmpty {
                 ProgressView()
             } else if store.sortedItems.isEmpty, store.errorMessage == nil {
                 if store.hosts.isEmpty {
@@ -128,8 +129,22 @@ struct SessionsView: View {
         }
         .background(theme.background.ignoresSafeArea())
         .task {
-            guard let item = await store.start(openRecent: shouldOpenRecentAtLaunch) else { return }
-            openTerminal(item)
+            if let item = await store.start(openRecent: shouldOpenRecentAtLaunch) {
+                openTerminal(item)
+            }
+            // A cold start paints the cache first, then lists every host live.
+            await store.refreshIfStale()
+        }
+        .onAppear {
+            Task { await store.refreshIfStale() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active, terminalItem == nil else { return }
+            Task { await store.refreshIfStale() }
+        }
+        .onChange(of: terminalItem) { old, new in
+            guard old != nil, new == nil else { return }
+            Task { await store.refreshIfStale() }
         }
         .navigationTitle("")
         .navigationBarTitleDisplayMode(.inline)
@@ -271,7 +286,7 @@ private extension SessionsView {
                 .accessibilityLabel("Recent view")
             }
 
-            Text("Local snapshot · pull to sync remote")
+            Text(store.isQuietlyRefreshing ? "Syncing with hosts…" : "Local snapshot · pull to sync remote")
                 .font(.caption)
                 .foregroundStyle(theme.onSurfaceMuted)
                 .accessibilityIdentifier("sessions.snapshot-hint")

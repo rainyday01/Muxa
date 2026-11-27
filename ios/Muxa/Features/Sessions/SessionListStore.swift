@@ -45,10 +45,16 @@ final class SessionListStore {
     private var hasStarted = false
     private var hasRefreshed = false
     private var loadGeneration = 0
+    private var isLiveRefreshing = false
+    private var lastLiveRefreshAt: Date?
+    /// Auto refreshes run at most this often (Android uses 5 s).
+    static let autoRefreshInterval: TimeInterval = 5
 
     private(set) var hosts = [Host]()
     private(set) var items = [TmuxSessionCacheItem]()
     private(set) var isLoading = true
+    /// True while a quiet background refresh runs; the list stays as it is.
+    private(set) var isQuietlyRefreshing = false
     private(set) var errorMessage: String?
     private(set) var statusMessage: String?
     private(set) var orderRevision = 0
@@ -184,7 +190,14 @@ final class SessionListStore {
 
     func refresh(hostIDs: Set<String>? = nil, quiet: Bool = false) async {
         hasRefreshed = true
-        let generation = beginLoad()
+        isLiveRefreshing = true
+        lastLiveRefreshAt = Date()
+        defer {
+            isLiveRefreshing = false
+            isQuietlyRefreshing = false
+        }
+        let generation = beginLoad(showsProgress: !quiet || items.isEmpty)
+        isQuietlyRefreshing = quiet
         var refreshed = [Host]()
         do {
             let fetchedHosts = try await hostRepository.fetchAll()
@@ -402,6 +415,20 @@ final class SessionListStore {
 }
 
 extension SessionListStore {
+    /// Re-lists every host when the list comes on screen, the app returns to
+    /// the foreground, or a terminal closes, so sessions made on the computer
+    /// show up without a manual refresh. Cached cards stay while it runs, and
+    /// a host that cannot be reached keeps its cards.
+    func refreshIfStale(now: Date = Date()) async {
+        guard hasStarted, !isLiveRefreshing else { return }
+        if let last = lastLiveRefreshAt, now.timeIntervalSince(last) < Self.autoRefreshInterval {
+            return
+        }
+        guard let fetched = try? await hostRepository.fetchAll(), !fetched.isEmpty else { return }
+        await diagnostics?.log(level: .info, category: "sessions", message: "auto refresh", metadata: [:])
+        await refresh(quiet: true)
+    }
+
     /// Samples last-seen memory/disk for hosts whose sessions just refreshed and
     /// patches them onto the host records so group headers can render stats.
     private func sampleResources(for refreshed: [Host], generation: Int) {
@@ -430,9 +457,11 @@ extension SessionListStore {
         }
     }
 
-    private func beginLoad() -> Int {
+    private func beginLoad(showsProgress: Bool = true) -> Int {
         loadGeneration += 1
-        isLoading = true
+        if showsProgress {
+            isLoading = true
+        }
         return loadGeneration
     }
 

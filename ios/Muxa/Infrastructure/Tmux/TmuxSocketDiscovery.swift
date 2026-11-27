@@ -34,6 +34,15 @@ struct TmuxSocketDiscovery: Sendable {
             fi
           } | awk 'NF && !seen[$0]++'
         }
+        _mtmux_find_session() {
+          for _s in $(_mtmux_socks); do
+            if tmux -S "$_s" has-session -t "=$1" 2>/dev/null; then
+              printf '%s\\n' "$_s"
+              return 0
+            fi
+          done
+          return 1
+        }
         _mtmux_canonical_base() {
           if [ -n "${TMUX_TMPDIR:-}" ]; then printf '%s\\n' "$TMUX_TMPDIR"; return 0; fi
           printf '%s\\n' /tmp

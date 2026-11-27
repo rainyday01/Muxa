@@ -1443,6 +1443,136 @@
           }
         }
       }
+    },
+    "Add snippets in Settings › Command snippets.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可在 设置 › 命令片段 中添加。"
+          }
+        }
+      }
+    },
+    "Archive password": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "归档密码"
+          }
+        }
+      }
+    },
+    "Delete %@?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除 %@？"
+          }
+        }
+      }
+    },
+    "Hosts that already exist are updated and keep their saved passwords and keys.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有主机会被更新，并保留其已保存的密码和密钥。"
+          }
+        }
+      }
+    },
+    "Include": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含"
+          }
+        }
+      }
+    },
+    "Include saved passwords and keys": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "包含已保存的密码和密钥"
+          }
+        }
+      }
+    },
+    "Include saved passwords and keys?": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "要包含已保存的密码和密钥吗？"
+          }
+        }
+      }
+    },
+    "Leave out": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不包含"
+          }
+        }
+      }
+    },
+    "Repeat password (export)": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再次输入密码（导出）"
+          }
+        }
+      }
+    },
+    "Runs on select": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选中即执行"
+          }
+        }
+      }
+    },
+    "Snippets": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "片段"
+          }
+        }
+      }
+    },
+    "Syncing with hosts…": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在与主机同步…"
+          }
+        }
+      }
+    },
+    "They stay in the encrypted file. Anyone with the file and its password can read them.": {
+      "localizations": {
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "它们保存在加密文件中。拿到文件和密码的人都能读取。"
+          }
+        }
+      }
     }
   }
 }

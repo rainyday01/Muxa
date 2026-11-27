@@ -43,6 +43,16 @@ final class RemoteTerminalSession: ObservableObject {
     @Published private(set) var errorMessage: String?
     @Published private(set) var networkStatus: RemoteNetworkStatus = .unknown
     @Published private(set) var suggestions = [Suggestion]()
+    /// The attached pane runs inline (tmux `alternate_on` 0): agy, a shell.
+    /// The keyboard pans such a pane instead of resizing it.
+    @Published private(set) var isInlinePane: Bool
+    /// Covers the terminal after attach until output has been quiet, so agy's
+    /// full reprint for the new client size is not shown scrolling by.
+    @Published private(set) var isSettling = false
+
+    /// Last known inline/alt state per session, kept for this process so a
+    /// keyboard opened right after attach already pans (Android does the same).
+    private static var inlineMemo = [String: Bool]()
 
     private let launch: RemoteTerminalLaunch
     private let preference: TransportPreference
@@ -60,10 +70,20 @@ final class RemoteTerminalSession: ObservableObject {
     private var eventTask: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
     private var hasStarted = false
-    private var backgroundCheckpoint: InteractiveTransportCheckpoint?
+    private var isClosing = false
+    private var isInForeground = true
+    private var hasConnected = false
+    private var backgroundedAt: Date?
+    private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
+    private var reconnectTask: Task<Void, Never>?
+    private var lastAutoReconnectAt = Date.distantPast
+    /// Away for at least this long, the link is checked with a round trip on return.
+    var foregroundCheckAfter: TimeInterval = 8
     private var lineBuffer = ""
     private var pagingTask: Task<Void, Never>?
     private var tmuxHistoryPaging = false
+    private var lastOutputAt = Date.distantPast
+    private var settleTask: Task<Void, Never>?
     private var tmuxCopyModeDepth = 0
     private var lastTmuxPageAt = Date.distantPast
     /// Latest viewport size waiting to be sent. Overlapping keyboard and font
@@ -99,7 +119,7 @@ final class RemoteTerminalSession: ObservableObject {
             launch: RemoteTerminalLaunch(
                 host: host,
                 title: target.sessionName,
-                command: TmuxCommandBuilder().attach(target: target),
+                command: TmuxCommandBuilder().attachOrCreate(target: target),
                 sessionName: target.sessionName,
                 initialSnapshot: initialSnapshot,
                 prefill: nil
@@ -141,6 +161,9 @@ final class RemoteTerminalSession: ObservableObject {
         self.keyboardLayoutRepository = keyboardLayoutRepository
         self.tmuxController = tmuxController
         self.tmuxTarget = tmuxTarget
+        let memo = tmuxTarget.flatMap { Self.inlineMemo[Self.memoKey($0)] }
+        isInlinePane = memo ?? false
+        tmuxHistoryPaging = memo ?? false
         controller = TerminalSessionController(scrollback: preferences.bufferLines)
         controller.onInput = { [weak self] data in
             self?.handleInput(data)
@@ -193,14 +216,6 @@ final class RemoteTerminalSession: ObservableObject {
         }
     }
 
-    func applyAppearance() {
-        controller.applyAppearance(
-            scheme: preferences.terminalScheme,
-            fontSize: preferences.resolvedFontSize,
-            scrollback: preferences.bufferLines
-        )
-    }
-
     func start() async {
         guard !hasStarted else { return }
         hasStarted = true
@@ -239,6 +254,7 @@ final class RemoteTerminalSession: ObservableObject {
                 lastDiagnostic = "Restored terminal session"
             }
             scheduleTmuxPagingHint()
+            beginSettle()
         } catch {
             errorMessage = Self.message(for: error)
             transportState = await transport.state()
@@ -280,18 +296,14 @@ final class RemoteTerminalSession: ObservableObject {
     func scenePhaseChanged(_ phase: ScenePhase) async {
         switch phase {
         case .background:
-            await freezeForBackground()
+            enterBackground()
         case .active:
-            await resumeFromBackground()
+            await returnToForeground()
         case .inactive:
             break
         @unknown default:
             break
         }
-    }
-
-    func leaveSnapshotText() -> String? {
-        SnapshotText.forStore(controller.visibleSnapshotText())
     }
 
     /// Handles a one-page finger gesture while an inline CLI is displayed in
@@ -334,6 +346,10 @@ final class RemoteTerminalSession: ObservableObject {
     }
 
     func close() async {
+        isClosing = true
+        settleTask?.cancel()
+        isSettling = false
+        endBackgroundTask()
         suggestTask?.cancel()
         pagingTask?.cancel()
         eventTask?.cancel()
@@ -347,13 +363,17 @@ final class RemoteTerminalSession: ObservableObject {
         await deletePersistedCheckpoint()
         controller.onInput = nil
     }
-
-    func clearError() {
-        errorMessage = nil
-    }
 }
 
 extension RemoteTerminalSession {
+    func applyAppearance() {
+        controller.applyAppearance(
+            scheme: preferences.terminalScheme,
+            fontSize: preferences.resolvedFontSize,
+            scrollback: preferences.bufferLines
+        )
+    }
+
     func applyKeyboardLayout() async {
         guard let keyboardLayoutRepository else { return }
         let layouts = await (try? keyboardLayoutRepository.fetchAll()) ?? []
@@ -373,30 +393,66 @@ extension RemoteTerminalSession {
 
     private func handleInput(_ data: Data) {
         cancelTmuxCopyModeIfNeeded()
+        if data.contains(0x0D) {
+            // A command may start or leave a full-screen app; check the pane again.
+            scheduleTmuxPagingHint(after: .milliseconds(1500))
+        }
         updateLineBuffer(data)
         send(data)
         scheduleSuggestions()
     }
 
-    private func scheduleTmuxPagingHint() {
+    private func scheduleTmuxPagingHint(after delay: Duration = .milliseconds(500)) {
         pagingTask?.cancel()
         guard tmuxController != nil, tmuxTarget != nil else { return }
         pagingTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { return }
             await self?.refreshTmuxPagingHint()
         }
     }
 
+    /// Asks tmux whether the pane is inline. The outer terminal is always on
+    /// the alternate screen under tmux, so only the pane can tell.
     private func refreshTmuxPagingHint() async {
         guard let tmuxController, let tmuxTarget else { return }
         guard let metadata = try? await tmuxController.paneScrollMetadata(for: tmuxTarget) else {
-            tmuxHistoryPaging = false
             return
         }
-        tmuxHistoryPaging = !metadata.isAlternateScreen &&
-            metadata.historySize > metadata.paneHeight + 2
+        let inline = !metadata.isAlternateScreen
+        tmuxHistoryPaging = inline
         tmuxCopyModeDepth = 0
+        Self.inlineMemo[Self.memoKey(tmuxTarget)] = inline
+        if isInlinePane != inline {
+            isInlinePane = inline
+        }
+    }
+
+    private static func memoKey(_ target: TmuxAttachTarget) -> String {
+        "\(target.hostID)|\(target.sessionName)"
+    }
+
+    /// Inline panes wait for 550 ms of quiet (agy pauses 300-400 ms before it
+    /// reprints); panes last seen on the alternate screen barely wait.
+    private func beginSettle() {
+        settleTask?.cancel()
+        let quiet: TimeInterval = isInlinePane || tmuxTarget.map { Self.inlineMemo[Self.memoKey($0)] == nil } == true
+            ? 0.55 : 0.12
+        let cap: TimeInterval = quiet > 0.2 ? 3.0 : 1.0
+        let startedAt = Date()
+        isSettling = true
+        settleTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(60))
+                guard let self else { return }
+                let now = Date()
+                let quietEnough = lastOutputAt > startedAt && now.timeIntervalSince(lastOutputAt) >= quiet
+                if quietEnough || now.timeIntervalSince(startedAt) >= cap {
+                    isSettling = false
+                    return
+                }
+            }
+        }
     }
 
     private func cancelTmuxCopyModeIfNeeded() {
@@ -466,12 +522,7 @@ extension RemoteTerminalSession {
                 snippets: snippets,
                 history: history,
                 pathHints: paths,
-                vars: [
-                    "host": launch.host.hostname,
-                    "user": launch.host.username,
-                    "port": String(launch.host.port),
-                    "session": launch.sessionName ?? ""
-                ]
+                vars: snippetVars
             )
         )
     }
@@ -487,39 +538,89 @@ extension RemoteTerminalSession {
         }
     }
 
-    private func freezeForBackground() async {
-        guard let transport, case .connected = transportState else { return }
-        do {
-            let checkpoint = try await transport.freeze()
-            backgroundCheckpoint = checkpoint
-            transportState = await transport.state()
-            if let checkpoint {
-                do {
-                    try await savePersistedCheckpoint(checkpoint)
-                    lastDiagnostic = "Paused safely in background"
-                } catch {
-                    lastDiagnostic = "Paused in memory; checkpoint not saved"
-                    errorMessage = Self.message(for: error)
-                }
-            } else {
-                lastDiagnostic = "Paused safely in background"
-            }
-        } catch {
-            errorMessage = Self.message(for: error)
+    /// The PTY stays open in the background. Closing it on every trip made
+    /// each return reattach tmux, which looked like a new window. iOS gives a
+    /// short grace period; after that the app is suspended with the socket
+    /// still open, and the return check decides whether it survived.
+    private func enterBackground() {
+        isInForeground = false
+        backgroundedAt = Date()
+        guard backgroundTask == .invalid else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "muxa.terminal") { [weak self] in
+            Task { @MainActor in self?.endBackgroundTask() }
         }
     }
 
-    private func resumeFromBackground() async {
-        guard let transport, case .frozen = transportState else { return }
-        do {
-            try await transport.resume(from: backgroundCheckpoint)
-            backgroundCheckpoint = nil
-            await deletePersistedCheckpoint()
-            lastDiagnostic = "Resumed terminal session"
-        } catch {
-            errorMessage = Self.message(for: error)
+    private func endBackgroundTask() {
+        guard backgroundTask != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(backgroundTask)
+        backgroundTask = .invalid
+    }
+
+    private func returnToForeground() async {
+        isInForeground = true
+        endBackgroundTask()
+        let awayFor = backgroundedAt.map { Date().timeIntervalSince($0) } ?? 0
+        backgroundedAt = nil
+        guard let transport, !isClosing else { return }
+        switch transportState {
+        case .connected:
+            // A short trip keeps the link; a long one may have lost it without
+            // an error, so check with a round trip before trusting it.
+            guard awayFor >= foregroundCheckAfter else { return }
+            if await transport.checkAlive(timeout: .seconds(4)) {
+                lastDiagnostic = "Link kept"
+            } else {
+                await reconnect(reason: "Link lost in background")
+            }
+        case .failed, .frozen:
+            await reconnect(reason: "Reconnecting after background")
+        default:
+            break
         }
     }
+
+    /// Reattaches the same tmux session on a fresh PTY.
+    private func reconnect(reason: String) async {
+        guard let transport, !isClosing, reconnectTask == nil else { return }
+        lastDiagnostic = reason
+        errorMessage = nil
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                try await transport.reconnect()
+                transportState = await transport.state()
+                lastDiagnostic = "Reconnected"
+                scheduleTmuxPagingHint()
+                beginSettle()
+            } catch {
+                transportState = await transport.state()
+                errorMessage = Self.message(for: error)
+            }
+        }
+        reconnectTask = task
+        await task.value
+        reconnectTask = nil
+    }
+
+    /// A link that dies while the terminal is on screen reconnects once on its
+    /// own; a second failure within the cooldown is shown to the user.
+    private func handleFailure(_ message: String) {
+        let now = Date()
+        guard isInForeground, !isClosing, hasConnected, tmuxTarget != nil,
+              now.timeIntervalSince(lastAutoReconnectAt) > Self.autoReconnectCooldown
+        else {
+            errorMessage = message
+            return
+        }
+        lastAutoReconnectAt = now
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            await self?.reconnect(reason: "Reconnecting…")
+        }
+    }
+
+    private static let autoReconnectCooldown: TimeInterval = 30
 
     private var checkpointReference: SecretReference {
         SecretReference(
@@ -565,10 +666,14 @@ extension RemoteTerminalSession {
         switch event {
         case let .stateChanged(state):
             transportState = state
-            if case let .failed(message) = state {
-                errorMessage = message
+            if case .connected = state {
+                hasConnected = true
+            }
+            if case let .failed(message) = state, reconnectTask == nil {
+                handleFailure(message)
             }
         case let .received(data):
+            lastOutputAt = Date()
             controller.feed(data)
         case .synchronized:
             lastDiagnostic = "Synchronized"
@@ -594,5 +699,42 @@ extension RemoteTerminalSession {
             return String(describing: error)
         }
         return "The terminal connection could not be established."
+    }
+}
+
+extension RemoteTerminalSession {
+    var snippetVars: [String: String] {
+        [
+            "host": launch.host.hostname,
+            "user": launch.host.username,
+            "port": String(launch.host.port),
+            "session": launch.sessionName ?? ""
+        ]
+    }
+
+    func loadSnippets() async -> [Snippet] {
+        await (try? snippetRepository?.fetchAll()) ?? []
+    }
+
+    /// Inserts a snippet at the prompt; snippets marked run-on-select also press Return.
+    func insertSnippet(_ snippet: Snippet) {
+        applySuggestion(
+            Suggestion(
+                id: "snippet.\(snippet.id)",
+                label: snippet.name,
+                insertion: AutocompleteEngine.applyVars(snippet.body, vars: snippetVars),
+                source: .snippet,
+                runAfterInsert: snippet.runOnSelect,
+                score: 1
+            )
+        )
+    }
+
+    func leaveSnapshotText() -> String? {
+        SnapshotText.forStore(controller.visibleSnapshotText())
+    }
+
+    func clearError() {
+        errorMessage = nil
     }
 }

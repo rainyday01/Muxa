@@ -35,8 +35,8 @@ struct TmuxCommandBuilder: Sendable {
         "#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}\t#{session_activity}"
 
     func listWindows(target: TmuxAttachTarget) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: [
                 "list-windows",
                 "-t",
@@ -49,8 +49,8 @@ struct TmuxCommandBuilder: Sendable {
 
     func listPanes(target: TmuxAttachTarget, windowIndex: Int? = nil) -> String {
         let targetName = windowIndex.map { "\(target.sessionName):\($0)" } ?? target.sessionName
-        return command(
-            socketPath: target.socketPath,
+        return sessionScoped(
+            target,
             arguments: [
                 "list-panes",
                 "-t",
@@ -63,8 +63,8 @@ struct TmuxCommandBuilder: Sendable {
     }
 
     func capturePane(target: TmuxAttachTarget, lineLimit _: Int = 0) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: [
                 "capture-pane",
                 "-p",
@@ -76,8 +76,8 @@ struct TmuxCommandBuilder: Sendable {
     }
 
     func paneScrollMetadata(target: TmuxAttachTarget) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: [
                 "display-message",
                 "-p",
@@ -91,28 +91,19 @@ struct TmuxCommandBuilder: Sendable {
     func pageHistory(target: TmuxAttachTarget, scrollUp: Bool, lines: Int) -> String {
         let count = min(80, max(1, lines))
         let direction = scrollUp ? "scroll-up" : "scroll-down"
-        let enterCopyMode = command(
-            socketPath: target.socketPath,
-            arguments: ["copy-mode", "-t", target.sessionName]
-        )
-        let page = command(
-            socketPath: target.socketPath,
-            arguments: [
-                "send-keys",
-                "-t",
-                target.sessionName,
-                "-X",
-                "-N",
-                String(count),
-                direction
-            ]
-        )
-        return "\(enterCopyMode) >/dev/null 2>&1 || true; \(page) >/dev/null 2>&1 || true"
+        return sessionScoped(target) { client in
+            let enter = Self.join(client, ["copy-mode", "-t", target.sessionName])
+            let page = Self.join(
+                client,
+                ["send-keys", "-t", target.sessionName, "-X", "-N", String(count), direction]
+            )
+            return "\(enter) >/dev/null 2>&1 || true; \(page) >/dev/null 2>&1 || true"
+        }
     }
 
     func cancelCopyMode(target: TmuxAttachTarget) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: [
                 "send-keys",
                 "-t",
@@ -163,24 +154,55 @@ struct TmuxCommandBuilder: Sendable {
     }
 
     func renameSession(target: TmuxAttachTarget, name: String) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: ["rename-session", "-t", target.sessionName, name]
         )
     }
 
     func killSession(target: TmuxAttachTarget) -> String {
-        command(
-            socketPath: target.socketPath,
+        sessionScoped(
+            target,
             arguments: ["kill-session", "-t", target.sessionName]
         )
     }
 
+    /// One-line attach for the user to copy into another terminal.
     func attach(target: TmuxAttachTarget) -> String {
         command(
             socketPath: target.socketPath,
             arguments: ["attach-session", "-t", target.sessionName]
         )
+    }
+
+    /// PTY command for the in-app terminal. A remembered socket goes stale when
+    /// the server restarts elsewhere, so look the session up on every server
+    /// before creating it on the shared one. Matches Android `attachOrCreateCmd`.
+    func attachOrCreate(target: TmuxAttachTarget) -> String {
+        let helper = TmuxSocketDiscovery().shellHelper
+        let name = ShellQuoting.singleQuote(target.sessionName)
+        let exact = ShellQuoting.singleQuote("=" + target.sessionName)
+        var lines = [helper]
+        if let socketPath = target.socketPath, !socketPath.isEmpty {
+            let socket = ShellQuoting.singleQuote(socketPath)
+            lines.append("""
+            if \(executable) -S \(socket) has-session -t \(exact) 2>/dev/null; then
+              exec \(executable) -S \(socket) attach-session -t \(name)
+            fi
+            """)
+        }
+        lines.append("""
+        _sock=$(_mtmux_find_session \(name))
+        if [ -n "$_sock" ]; then
+          exec \(executable) -S "$_sock" attach-session -t \(name)
+        fi
+        _base=$(_mtmux_canonical_base)
+        export TMUX_TMPDIR="$_base"
+        unset TMPDIR
+        mkdir -p "$TMUX_TMPDIR" 2>/dev/null || true
+        exec \(executable) new-session -A -s \(name)
+        """)
+        return lines.joined(separator: "\n")
     }
 
     private func command(socketPath: String?, arguments: [String]) -> String {
@@ -190,5 +212,43 @@ struct TmuxCommandBuilder: Sendable {
         }
         parts += arguments
         return parts.map(ShellQuoting.singleQuote).joined(separator: " ")
+    }
+
+    private func sessionScoped(_ target: TmuxAttachTarget, arguments: [String]) -> String {
+        sessionScoped(target) { client in Self.join(client, arguments) }
+    }
+
+    /// Runs `body` with a tmux client bound to the server that holds the
+    /// session. A remembered socket is tried first; when it no longer has the
+    /// session (server restarted, /run/user vs /tmp) every server is searched,
+    /// as Android `withSessionSocket` does, so commands never silently print
+    /// nothing from a dead socket.
+    private func sessionScoped(_ target: TmuxAttachTarget, body: (String) -> String) -> String {
+        let helper = TmuxSocketDiscovery().shellHelper
+        let name = ShellQuoting.singleQuote(target.sessionName)
+        let exact = ShellQuoting.singleQuote("=" + target.sessionName)
+        let locate = if let socketPath = target.socketPath, !socketPath.isEmpty {
+            """
+            _sock=\(ShellQuoting.singleQuote(socketPath))
+            if ! \(executable) -S "$_sock" has-session -t \(exact) 2>/dev/null; then
+              _sock=$(_mtmux_find_session \(name))
+            fi
+            """
+        } else {
+            "_sock=$(_mtmux_find_session \(name))"
+        }
+        return """
+        \(helper)
+        \(locate)
+        if [ -n "$_sock" ]; then
+          \(body("\(executable) -S \"$_sock\""))
+        else
+          \(body(executable))
+        fi
+        """
+    }
+
+    private static func join(_ client: String, _ arguments: [String]) -> String {
+        ([client] + arguments.map(ShellQuoting.singleQuote)).joined(separator: " ")
     }
 }

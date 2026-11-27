@@ -16,8 +16,53 @@ struct AndroidConfigHost: Codable, Equatable, Sendable {
     let hostname: String
     let port: Int
     let username: String
-    let transport: String
-    let privateKeyPem: String?
+    let transport: String?
+    /// Version 2 (Android 0.3.19+): secrets are present only when the user
+    /// chose to include them in the export.
+    var password: String?
+    var privateKeyPem: String?
+    var keyPassphrase: String?
+
+    init(
+        id: String,
+        alias: String,
+        hostname: String,
+        port: Int,
+        username: String,
+        transport: String?,
+        password: String? = nil,
+        privateKeyPem: String? = nil,
+        keyPassphrase: String? = nil
+    ) {
+        self.id = id
+        self.alias = alias
+        self.hostname = hostname
+        self.port = port
+        self.username = username
+        self.transport = transport
+        self.password = password
+        self.privateKeyPem = privateKeyPem
+        self.keyPassphrase = keyPassphrase
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        id = decodedID.isEmpty ? UUID().uuidString : decodedID
+        alias = try container.decode(String.self, forKey: .alias)
+        hostname = try container.decode(String.self, forKey: .hostname)
+        port = try container.decodeIfPresent(Int.self, forKey: .port) ?? 22
+        username = try container.decode(String.self, forKey: .username)
+        transport = try container.decodeIfPresent(String.self, forKey: .transport)
+        password = try Self.nonEmpty(container.decodeIfPresent(String.self, forKey: .password))
+        privateKeyPem = try Self.nonEmpty(container.decodeIfPresent(String.self, forKey: .privateKeyPem))
+        keyPassphrase = try Self.nonEmpty(container.decodeIfPresent(String.self, forKey: .keyPassphrase))
+    }
+
+    private static func nonEmpty(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
+    }
 }
 
 struct AndroidConfigSnippet: Codable, Equatable, Sendable {
@@ -26,6 +71,24 @@ struct AndroidConfigSnippet: Codable, Equatable, Sendable {
     let body: String
     let tags: String
     let runOnSelect: Bool
+
+    init(id: String, name: String, body: String, tags: String, runOnSelect: Bool) {
+        self.id = id
+        self.name = name
+        self.body = body
+        self.tags = tags
+        self.runOnSelect = runOnSelect
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedID = try container.decodeIfPresent(String.self, forKey: .id) ?? ""
+        id = decodedID.isEmpty ? UUID().uuidString : decodedID
+        name = try container.decode(String.self, forKey: .name)
+        body = try container.decode(String.self, forKey: .body)
+        tags = try container.decodeIfPresent(String.self, forKey: .tags) ?? ""
+        runOnSelect = try container.decodeIfPresent(Bool.self, forKey: .runOnSelect) ?? false
+    }
 }
 
 enum AndroidConfigArchiveError: Error, Equatable {

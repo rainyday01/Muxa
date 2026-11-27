@@ -16,10 +16,11 @@ final class TerminalHostTests: XCTestCase {
         host.refreshLayout()
 
         XCTAssertTrue(host.terminalView === terminalView)
-        XCTAssertTrue(terminalView.superview === host.view)
+        XCTAssertTrue(terminalView.superview === host.panClip)
+        XCTAssertTrue(host.panClip.superview === host.view)
         XCTAssertEqual(host.view.accessibilityIdentifier, "terminal.host")
         XCTAssertEqual(terminalView.accessibilityIdentifier, "terminal.viewport")
-        XCTAssertEqual(host.view.subviews.filter { $0 === terminalView }.count, 1)
+        XCTAssertEqual(host.panClip.subviews.filter { $0 === terminalView }.count, 1)
     }
 
     func testHostReportsTerminalGeometryAfterLayout() {

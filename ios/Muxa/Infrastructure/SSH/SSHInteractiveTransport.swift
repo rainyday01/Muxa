@@ -65,6 +65,7 @@ actor SSHInteractiveTransport: InteractiveTransport {
         }
         do {
             try await controller.resizePTY(to: geometry, using: ptyHandle)
+            remember(geometry: geometry)
         } catch {
             await fail(error, handle: ptyHandle)
             throw error
@@ -96,6 +97,51 @@ actor SSHInteractiveTransport: InteractiveTransport {
             setState(.failed(Self.message(for: error)))
             throw error
         }
+    }
+
+    func checkAlive(timeout: Duration) async -> Bool {
+        guard let ptyHandle, isActive else { return false }
+        return await controller.probePTY(using: ptyHandle, timeout: timeout)
+    }
+
+    /// Drops whatever is left of the old PTY and attaches again. tmux redraws
+    /// the pane, so the user sees the same session rather than a new window.
+    func reconnect() async throws {
+        guard let request else {
+            throw SSHInteractiveTransportError.invalidState(transportState)
+        }
+        switch transportState {
+        case .connected, .failed, .frozen, .reconnecting:
+            break
+        default:
+            throw SSHInteractiveTransportError.invalidState(transportState)
+        }
+        stopReceiving()
+        if let old = ptyHandle {
+            ptyHandle = nil
+            await controller.closePTY(using: old)
+        }
+        setState(.reconnecting)
+        do {
+            try await openPTY(for: request)
+        } catch {
+            setState(.failed(Self.message(for: error)))
+            throw error
+        }
+    }
+
+    /// Keeps the next PTY the same size as the view after a resize.
+    private func remember(geometry: TerminalGeometry) {
+        guard let request else { return }
+        self.request = InteractiveTransportRequest(
+            host: request.host,
+            command: request.command,
+            terminal: request.terminal,
+            geometry: geometry,
+            preference: request.preference,
+            initialSnapshot: nil,
+            initialCheckpoint: nil
+        )
     }
 
     func close() async {

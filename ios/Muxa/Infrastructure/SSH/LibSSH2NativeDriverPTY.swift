@@ -8,6 +8,7 @@ extension LibSSH2NativeDriver {
         if libssh2_channel_eof(ptyChannel) == 1 {
             return nil
         }
+        try sendKeepaliveIfDue()
 
         var buffer = [CChar](repeating: 0, count: maxBytes)
         let count = libssh2_channel_read_ex(ptyChannel, 0, &buffer, buffer.count)
@@ -52,6 +53,23 @@ extension LibSSH2NativeDriver {
                 throw LibSSH2DriverError.operation(name: "write-pty", code: Int32(count))
             }
             try waitForSocket(operation: "write-pty", deadline: deadline)
+        }
+    }
+
+    static let keepaliveIntervalSeconds: UInt32 = 20
+
+    func probe(timeoutMilliseconds: UInt) throws {
+        let channel = try openSessionChannel(timeoutMilliseconds: timeoutMilliseconds)
+        closeChannel(channel)
+    }
+
+    /// Sends a keepalive when the interval has passed; cheap to call often.
+    func sendKeepaliveIfDue() throws {
+        guard let session else { return }
+        var secondsToNext: Int32 = 0
+        let code = libssh2_keepalive_send(session, &secondsToNext)
+        if code != 0, code != Int32(LIBSSH2_ERROR_EAGAIN) {
+            throw LibSSH2DriverError.operation(name: "keepalive", code: code)
         }
     }
 }

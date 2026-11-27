@@ -55,70 +55,64 @@ final class DomainPortsTests: XCTestCase {
 }
 
 @MainActor
-final class RemoteTerminalSessionPersistenceTests: XCTestCase {
-    func testBackgroundCheckpointIsLoadedByANewSessionAfterProcessRestart() async throws {
-        let secretStore = CheckpointSecretStore()
-        let checkpoint = makeCheckpoint()
-        let factory = FixturePersistentTransportFactory(checkpoint: checkpoint)
-        let host = Host(
-            id: "persisted-host",
-            alias: "Persisted",
-            hostname: "example.invalid",
-            username: "root",
-            transport: .ssh
-        )
-        let target = TmuxAttachTarget(
-            hostID: host.id,
-            socketPath: nil,
-            sessionName: "work"
-        )
+final class RemoteTerminalSessionBackgroundTests: XCTestCase {
+    private let host = Host(id: "bg-host", alias: "BG", hostname: "example.invalid", username: "root")
+    private let target = TmuxAttachTarget(hostID: "bg-host", socketPath: nil, sessionName: "work")
 
-        let firstSession = RemoteTerminalSession(
-            host: host,
-            target: target,
-            preference: .ssh,
-            initialSnapshot: nil,
-            transportFactory: factory,
-            secretStore: secretStore
-        )
-        await firstSession.start()
-        await firstSession.scenePhaseChanged(.background)
+    func testBackgroundKeepsThePTYAndAShortTripDoesNotReconnect() async throws {
+        let factory = FixturePersistentTransportFactory()
+        let session = makeSession(factory)
+        await session.start()
 
-        let reference = SecretReference(
-            hostID: host.id,
-            kind: .transportCheckpoint,
-            identifier: target.sessionName
-        )
-        let persisted = try await secretStore.retrieve(reference)
-        XCTAssertNotNil(persisted)
-
-        let secondSession = RemoteTerminalSession(
-            host: host,
-            target: target,
-            preference: .ssh,
-            initialSnapshot: nil,
-            transportFactory: factory,
-            secretStore: secretStore
-        )
-        await secondSession.start()
+        await session.scenePhaseChanged(.background)
+        await session.scenePhaseChanged(.active)
 
         let transports = await factory.transports
-        let secondTransport = try XCTUnwrap(transports.dropFirst().first)
-        let request = await secondTransport.startRequest
-        XCTAssertEqual(request?.initialCheckpoint, checkpoint)
-        XCTAssertEqual(secondSession.lastDiagnostic, "Restored terminal session")
-
-        await firstSession.close()
-        await secondSession.close()
-        let remaining = try await secretStore.retrieve(reference)
-        XCTAssertNil(remaining)
+        let transport = try XCTUnwrap(transports.first)
+        let freezes = await transport.freezeCount
+        let reconnects = await transport.reconnectCount
+        let probes = await transport.aliveChecks
+        XCTAssertEqual(freezes, 0)
+        XCTAssertEqual(reconnects, 0)
+        XCTAssertEqual(probes, 0)
+        XCTAssertEqual(session.transportState, .connected(.ssh))
+        await session.close()
     }
 
-    private func makeCheckpoint() -> InteractiveTransportCheckpoint {
-        InteractiveTransportCheckpoint(
-            transport: .ssh,
-            payload: Data("encrypted-ssh-state".utf8),
-            createdAt: Date()
+    func testReturnAfterALongTripReconnectsOnlyWhenTheLinkIsDead() async throws {
+        let factory = FixturePersistentTransportFactory()
+        let session = makeSession(factory)
+        session.foregroundCheckAfter = 0
+        await session.start()
+        let transports = await factory.transports
+        let transport = try XCTUnwrap(transports.first)
+
+        await session.scenePhaseChanged(.background)
+        await session.scenePhaseChanged(.active)
+        var reconnects = await transport.reconnectCount
+        XCTAssertEqual(reconnects, 0)
+        XCTAssertEqual(session.lastDiagnostic, "Link kept")
+
+        await transport.setAlive(false)
+        await session.scenePhaseChanged(.background)
+        await session.scenePhaseChanged(.active)
+        reconnects = await transport.reconnectCount
+        let probes = await transport.aliveChecks
+        XCTAssertEqual(probes, 2)
+        XCTAssertEqual(reconnects, 1)
+        XCTAssertEqual(session.lastDiagnostic, "Reconnected")
+        XCTAssertNil(session.errorMessage)
+        await session.close()
+    }
+
+    private func makeSession(_ factory: FixturePersistentTransportFactory) -> RemoteTerminalSession {
+        RemoteTerminalSession(
+            host: host,
+            target: target,
+            preference: .ssh,
+            initialSnapshot: nil,
+            transportFactory: factory,
+            secretStore: CheckpointSecretStore()
         )
     }
 }
@@ -148,32 +142,33 @@ private actor CheckpointSecretStore: SecretStoring {
 }
 
 private actor FixturePersistentTransportFactory: InteractiveTransportFactory {
-    private let checkpoint: InteractiveTransportCheckpoint
     private(set) var transports = [FixturePersistentTransport]()
 
-    init(checkpoint: InteractiveTransportCheckpoint) {
-        self.checkpoint = checkpoint
-    }
-
     func makeTransport(for _: TransportPreference) -> any InteractiveTransport {
-        let transport = FixturePersistentTransport(checkpoint: checkpoint)
+        let transport = FixturePersistentTransport()
         transports.append(transport)
         return transport
     }
 }
 
 private actor FixturePersistentTransport: InteractiveTransport {
-    private let checkpoint: InteractiveTransportCheckpoint
     private let eventStream: AsyncStream<InteractiveTransportEvent>
     private var eventContinuation: AsyncStream<InteractiveTransportEvent>.Continuation?
     private(set) var startRequest: InteractiveTransportRequest?
+    private(set) var freezeCount = 0
+    private(set) var reconnectCount = 0
+    private(set) var aliveChecks = 0
+    private var alive = true
     private var currentState: InteractiveTransportState = .idle
 
-    init(checkpoint: InteractiveTransportCheckpoint) {
-        self.checkpoint = checkpoint
+    init() {
         let (stream, continuation) = AsyncStream<InteractiveTransportEvent>.makeStream()
         eventStream = stream
         eventContinuation = continuation
+    }
+
+    func setAlive(_ value: Bool) {
+        alive = value
     }
 
     func events() -> AsyncStream<InteractiveTransportEvent> {
@@ -194,12 +189,25 @@ private actor FixturePersistentTransport: InteractiveTransport {
     func resize(to _: TerminalGeometry) {}
 
     func freeze() -> InteractiveTransportCheckpoint? {
+        freezeCount += 1
         currentState = .frozen
         eventContinuation?.yield(.stateChanged(currentState))
-        return checkpoint
+        return nil
     }
 
     func resume(from _: InteractiveTransportCheckpoint?) {
+        currentState = .connected(.ssh)
+        eventContinuation?.yield(.stateChanged(currentState))
+    }
+
+    func checkAlive(timeout _: Duration) -> Bool {
+        aliveChecks += 1
+        return alive
+    }
+
+    func reconnect() {
+        reconnectCount += 1
+        alive = true
         currentState = .connected(.ssh)
         eventContinuation?.yield(.stateChanged(currentState))
     }

@@ -46,6 +46,8 @@ final class TerminalSessionController: NSObject, ObservableObject {
     var echoesInput = false
     var onOpenLink: (@MainActor (TerminalLinkRequest) -> Void)?
     var onInput: (@MainActor (Data) -> Void)?
+    /// Called after remote output is fed to the terminal.
+    var onOutput: (@MainActor () -> Void)?
     var onSendDraft: (@MainActor (String) -> Bool)?
     var onComposeHistoryChange: (@MainActor ([String]) -> Void)?
     var onComposeEnabledChange: (@MainActor (Bool) -> Void)?
@@ -118,6 +120,7 @@ final class TerminalSessionController: NSObject, ObservableObject {
 
     func feed(_ data: Data) {
         terminalView.feed(byteArray: Array(data)[...])
+        onOutput?()
     }
 
     func send(_ text: String) {
@@ -129,7 +132,7 @@ final class TerminalSessionController: NSObject, ObservableObject {
     }
 
     func insertComposerText(_ text: String) {
-        terminalView.insertComposerText(text)
+        (terminalView as? MuxaTerminalView)?.insertComposerText(text)
     }
 
     func setCursorStyle(_ style: CursorStyle) {
@@ -445,8 +448,8 @@ final class TerminalSessionController: NSObject, ObservableObject {
         remotePageRowAcc = 0
         lastRemotePageAt = now
         send(Data(scrollUp
-            ? [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41]
-            : [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x42]))
+                ? [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x41]
+                : [0x1B, 0x5B, 0x31, 0x3B, 0x32, 0x42]))
         sendRemotePage(pageUp: scrollUp)
     }
 

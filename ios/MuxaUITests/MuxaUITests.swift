@@ -274,7 +274,7 @@ final class MuxaUITests: XCTestCase {
         app.buttons["hosts.add"].tap()
 
         app.textFields["host.editor.alias"].tap()
-        app.typeText("Delete Host")
+        app.typeText("Doomed Host")
         app.textFields["host.editor.hostname"].tap()
         app.typeText("example.invalid")
         app.textFields["host.editor.username"].tap()
@@ -284,7 +284,7 @@ final class MuxaUITests: XCTestCase {
         app.buttons["host.editor.save"].tap()
         dismissSystemPasswordPrompt(app)
 
-        XCTAssertTrue(app.staticTexts["Delete Host"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Doomed Host"].waitForExistence(timeout: 5))
         let matchingRows = app.buttons.matching(
             NSPredicate(format: "identifier BEGINSWITH %@", "hosts.row.")
         )
@@ -297,15 +297,16 @@ final class MuxaUITests: XCTestCase {
         XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
         deleteButton.tap()
 
-        let confirmationTitle = app.staticTexts["Delete Delete Host?"]
+        let confirmationTitle = app.staticTexts["Delete Doomed Host?"]
         XCTAssertTrue(confirmationTitle.waitForExistence(timeout: 5))
-        let confirmButton = app.buttons["Delete Host"]
+        // iOS 27 exposes the dialog action twice in the accessibility tree.
+        let confirmButton = app.buttons["Delete Host"].firstMatch
         XCTAssertTrue(confirmButton.exists)
         confirmButton.tap()
 
         XCTAssertTrue(app.alerts["Connection"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.alerts["Connection"].staticTexts["Deleted Delete Host."].exists)
-        XCTAssertFalse(app.staticTexts["Delete Host"].exists)
+        XCTAssertTrue(app.alerts["Connection"].staticTexts["Deleted Doomed Host."].exists)
+        XCTAssertFalse(app.staticTexts["Doomed Host"].exists)
     }
 
     private func addPasswordHost(_ app: XCUIApplication, alias: String) {

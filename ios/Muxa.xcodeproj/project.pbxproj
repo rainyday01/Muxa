@@ -26,6 +26,7 @@
 		175592F3E4A84CBE0F2CCD38 /* SecretStoring.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60D9719E80FC91126985E121 /* SecretStoring.swift */; };
 		17C8F93529C486BFE5790BA8 /* RemoteTerminalSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E93245EED2E8940B7315463 /* RemoteTerminalSession.swift */; };
 		189A524E8F0D84B7C7872797 /* HostListStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 090A08A23953BD60220D3755 /* HostListStoreTests.swift */; };
+		193E005FDF69737670D1CCE3 /* TerminalPanClipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9D4688357F685C98B845D0AC /* TerminalPanClipView.swift */; };
 		1A01CC6C3B433121BEEA67E8 /* ValetSecretStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33E6C584C8CF0A0B6F1C0686 /* ValetSecretStore.swift */; };
 		1AE497C95C20170BE17C8B8E /* DiagnosticsLoggerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C610874E5A2A19FA506B245 /* DiagnosticsLoggerTests.swift */; };
 		1B8D9AA140846E122E98866D /* SnapshotTextTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A88FC2D0B7B00ED83522F878 /* SnapshotTextTests.swift */; };
@@ -269,6 +270,7 @@
 		9C8360311D58B4DB677E733A /* SwiftUITerminalHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SwiftUITerminalHost.swift; sourceTree = "<group>"; };
 		9C9FAAB16AF670CA5D9AB67B /* MuxaTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxaTheme.swift; sourceTree = "<group>"; };
 		9CB4E74123DBA03FAE6F2714 /* AppPreferencesStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferencesStoreTests.swift; sourceTree = "<group>"; };
+		9D4688357F685C98B845D0AC /* TerminalPanClipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanClipView.swift; sourceTree = "<group>"; };
 		9DF4D80F146A8ABC7032C654 /* MuxaUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MuxaUITests.swift; sourceTree = "<group>"; };
 		9F485AAC6BB1DEE5AC56C3A2 /* SSHObservedHostKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHObservedHostKey.swift; sourceTree = "<group>"; };
 		A03CB8C9410B54360D0A634E /* AppPreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppPreferences.swift; sourceTree = "<group>"; };
@@ -565,6 +567,7 @@
 				9C8360311D58B4DB677E733A /* SwiftUITerminalHost.swift */,
 				68CDFFE5E3A93AFAD86D1C8B /* TerminalHostViewController.swift */,
 				BFB8C06C42EAAAC50EE13B5D /* TerminalKeyboardViews.swift */,
+				9D4688357F685C98B845D0AC /* TerminalPanClipView.swift */,
 				AE419C7B14CFEA5FEC05DD36 /* TerminalProbeView.swift */,
 				94B5FD30D992A876B219E460 /* TerminalSessionController.swift */,
 				D6908767D16E1F2E6004E2C0 /* TerminalSessionController+Keyboard.swift */,
@@ -954,6 +957,7 @@
 				40EFAFCC985524AE16A744A0 /* TerminalFontScale.swift in Sources */,
 				88E5C674D22B1869BE947DE3 /* TerminalHostViewController.swift in Sources */,
 				2ADAD753F94D23FF36C5DE90 /* TerminalKeyboardViews.swift in Sources */,
+				193E005FDF69737670D1CCE3 /* TerminalPanClipView.swift in Sources */,
 				D68B003D90640236FC551AE9 /* TerminalProbeView.swift in Sources */,
 				A8AF526F12D6ACB0CBBE25A0 /* TerminalSessionController+Keyboard.swift in Sources */,
 				BF79D6A60E309307273E3F9D /* TerminalSessionController.swift in Sources */,
@@ -1054,7 +1058,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"Vendor/Native\"",
@@ -1074,7 +1078,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.mtmux.ios;
 				PRODUCT_NAME = Muxa;
 				SDKROOT = iphoneos;
@@ -1206,7 +1210,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
-				CURRENT_PROJECT_VERSION = 5;
+				CURRENT_PROJECT_VERSION = 6;
 				FRAMEWORK_SEARCH_PATHS = (
 					"$(inherited)",
 					"\"Vendor/Native\"",
@@ -1226,7 +1230,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				PRODUCT_BUNDLE_IDENTIFIER = app.mtmux.ios;
 				PRODUCT_NAME = Muxa;
 				SDKROOT = iphoneos;

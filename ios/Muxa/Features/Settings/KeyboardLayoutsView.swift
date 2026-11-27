@@ -8,6 +8,7 @@ struct KeyboardLayoutsView: View {
     @State private var isShowingExporter = false
     @State private var exportDocument = KeyboardLayoutFileDocument(data: Data())
     @State private var alertMessage: String?
+    @State private var pendingDelete: KeyboardLayout?
 
     init(repository: any KeyboardLayoutRepository) {
         _store = StateObject(wrappedValue: KeyboardLayoutStore(repository: repository))
@@ -48,14 +49,14 @@ struct KeyboardLayoutsView: View {
                                 duplicate(layout)
                             }
                             Button("Delete", systemImage: "trash", role: .destructive) {
-                                delete(layout)
+                                pendingDelete = layout
                             }
                         }
                     }
                     .onDelete { offsets in
                         for index in offsets {
                             guard index < store.customLayouts.count else { continue }
-                            delete(store.customLayouts[index])
+                            pendingDelete = store.customLayouts[index]
                         }
                     }
                     .onMove { offsets, destination in
@@ -136,6 +137,25 @@ struct KeyboardLayoutsView: View {
             if case .failure = result {
                 alertMessage = "The keyboard layouts could not be exported."
             }
+        }
+        .confirmationDialog(
+            "Delete \(pendingDelete?.name ?? "layout")?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: {
+                    if !$0 {
+                        pendingDelete = nil
+                    }
+                }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                guard let layout = pendingDelete else { return }
+                pendingDelete = nil
+                delete(layout)
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
         }
         .alert("Keyboard Layouts", isPresented: Binding(
             get: { alertMessage != nil },

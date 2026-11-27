@@ -20,6 +20,15 @@ final class RemoteEnvironmentProbeTests: XCTestCase {
         XCTAssertEqual(snapshot.summary, "tmux ready, 0 ms")
     }
 
+    func testOutputWithoutTheProbeMarkerIsAFailureNotMissingTmux() {
+        XCTAssertThrowsError(
+            try SSHRemoteEnvironmentProbe.parse(
+                Data("zsh: no matches found\n".utf8),
+                checkedAt: Date(timeIntervalSince1970: 10)
+            )
+        )
+    }
+
     func testParseSamplesHostResources() throws {
         let output = """
         muxa_os=Linux

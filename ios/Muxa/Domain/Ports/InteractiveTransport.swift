@@ -94,6 +94,21 @@ protocol InteractiveTransport: Sendable {
     func freeze() async throws -> InteractiveTransportCheckpoint?
     func resume(from checkpoint: InteractiveTransportCheckpoint?) async throws
     func close() async
+    /// Checks the live link with a round trip. Used after the app returns
+    /// from the background, where a link can die without any error.
+    func checkAlive(timeout: Duration) async -> Bool
+    /// Opens a fresh PTY for the same request after the link died.
+    func reconnect() async throws
+}
+
+extension InteractiveTransport {
+    func checkAlive(timeout _: Duration) async -> Bool {
+        true
+    }
+
+    func reconnect() async throws {
+        throw InteractiveTransportUnavailableError.unavailable
+    }
 }
 
 protocol InteractiveTransportFactory: Sendable {

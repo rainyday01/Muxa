@@ -6,6 +6,7 @@ struct RemoteTerminalView: View {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var session: RemoteTerminalSession
     @State private var didLeave = false
+    @State private var isShowingSnippets = false
     private let onLeaveSnapshot: ((String) -> Void)?
 
     init(
@@ -107,13 +108,32 @@ struct RemoteTerminalView: View {
                         session.applyAppearance()
                     }
                 },
-                onHostReady: { host in
+                onHostReady: { [session] host in
                     host.onAltFingerScroll = { scrollUp in
                         session.handleAltFingerScroll(scrollUp: scrollUp)
                     }
+                    let inline = session.isInlinePane
+                    host.isInlinePane = { inline }
                 }
             )
             .background(Color.black)
+            .overlay {
+                if session.isSettling {
+                    ZStack {
+                        Color.black
+                        VStack(spacing: 10) {
+                            ProgressView()
+                                .tint(.white)
+                            Text(session.title)
+                                .font(.caption)
+                                .foregroundStyle(.white.opacity(0.7))
+                        }
+                    }
+                    .transition(.opacity)
+                    .accessibilityIdentifier("terminal.settling")
+                }
+            }
+            .animation(.easeOut(duration: 0.12), value: session.isSettling)
         }
         .background(Color.black)
         .preferredColorScheme(.dark)
@@ -135,6 +155,10 @@ struct RemoteTerminalView: View {
             Button("OK", role: .cancel) {}
         } message: { message in
             Text(message)
+        }
+        .sheet(isPresented: $isShowingSnippets) {
+            SessionSnippetPicker(session: session) { isShowingSnippets = false }
+                .presentationDetents([.medium, .large])
         }
         .task {
             await session.start()
@@ -166,6 +190,16 @@ struct RemoteTerminalView: View {
                 .foregroundStyle(theme.onSurface)
 
             Spacer(minLength: 4)
+
+            Button {
+                isShowingSnippets = true
+            } label: {
+                Image(systemName: "text.badge.plus")
+                    .font(.caption)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Snippets")
+            .accessibilityIdentifier("terminal.snippets")
 
             Button {
                 adjustFont(by: -1)
@@ -230,5 +264,75 @@ struct RemoteTerminalView: View {
         }
         Task { await session.close() }
         dismiss()
+    }
+}
+
+/// Snippets inside a session (Android: ⋮ → Snippets). Picking one inserts it at
+/// the prompt; snippets marked "run on select" also press Return.
+private struct SessionSnippetPicker: View {
+    @ObservedObject var session: RemoteTerminalSession
+    let onDone: () -> Void
+    @State private var snippets = [Snippet]()
+    @State private var isLoaded = false
+    @State private var query = ""
+
+    private var filtered: [Snippet] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return snippets }
+        return snippets.filter {
+            $0.name.lowercased().contains(needle)
+                || $0.body.lowercased().contains(needle)
+                || $0.tags.contains { $0.lowercased().contains(needle) }
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            List(filtered) { snippet in
+                Button {
+                    session.insertSnippet(snippet)
+                    onDone()
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack {
+                            Text(snippet.name)
+                                .font(.body.weight(.medium))
+                            if snippet.runOnSelect {
+                                Image(systemName: "return")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityLabel("Runs on select")
+                            }
+                        }
+                        Text(snippet.body)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                .accessibilityIdentifier("terminal.snippet.\(snippet.id)")
+            }
+            .overlay {
+                if isLoaded, snippets.isEmpty {
+                    ContentUnavailableView(
+                        "No Snippets",
+                        systemImage: "text.badge.plus",
+                        description: Text("Add snippets in Settings › Command snippets.")
+                    )
+                }
+            }
+            .searchable(text: $query)
+            .navigationTitle("Snippets")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", action: onDone)
+                }
+            }
+            .task {
+                snippets = await session.loadSnippets()
+                isLoaded = true
+            }
+        }
     }
 }

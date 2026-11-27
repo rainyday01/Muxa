@@ -24,4 +24,12 @@ protocol SSHInteractiveControlling: Sendable {
     func writePTY(_ data: Data, using handle: SSHInteractiveSessionHandle) async throws
     func resizePTY(to geometry: TerminalGeometry, using handle: SSHInteractiveSessionHandle) async throws
     func closePTY(using handle: SSHInteractiveSessionHandle) async
+    /// Round trip on the PTY's link. False when the link is dead or silent.
+    func probePTY(using handle: SSHInteractiveSessionHandle, timeout: Duration) async -> Bool
+}
+
+extension SSHInteractiveControlling {
+    func probePTY(using _: SSHInteractiveSessionHandle, timeout _: Duration) async -> Bool {
+        true
+    }
 }
