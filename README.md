@@ -119,6 +119,12 @@ Muxa/
 
 ---
 
+## Community
+
+Thanks to the [LINUX DO](https://linux.do) community — feedback and discussion welcome there.
+
+---
+
 ## License
 
 [GNU GPLv3](LICENSE), with an additional permission for app-store distribution of the official binaries — see [APPSTORE-EXCEPTION.md](APPSTORE-EXCEPTION.md).
